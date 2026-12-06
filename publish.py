@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Script to publish Python packages for pysnmp.
+Script to publish the Python package of the current repository.
 Equivalent to Publish-Packages.ps1
 """
 
@@ -98,21 +98,41 @@ def read_pypirc_credentials(path: Path):
     return username, password
 
 
-def get_dist_version(dist_dir: Path) -> str:
+def read_project_name(path: Path) -> str:
+    if not path.is_file():
+        raise PublishError(f"Unable to read repository configuration from {path}.")
+
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+    name = config.get("project", {}).get("name")
+    if not name:
+        raise PublishError("Missing [project].name in pyproject.toml.")
+    return str(name)
+
+
+def get_dist_version(dist_dir: Path, project_name: str) -> str:
     if not dist_dir.is_dir():
         raise PublishError(f"Dist directory '{dist_dir}' does not exist.")
 
+    # Built file names use the normalized project name (PEP 503/427), with
+    # either "-" or "_" as the separator depending on the build backend.
+    name_pattern = "[-_.]+".join(
+        re.escape(part) for part in re.split(r"[-_.]+", project_name)
+    )
     versions = set()
     for file in dist_dir.iterdir():
         if not file.is_file():
             continue
-        match = re.match(r"^pysnmp-(\d+\.\d+\.\d+)(?:[-_].*)?\.(?:whl|tar\.gz)$", file.name)
+        match = re.match(
+            rf"^{name_pattern}-(\d+\.\d+\.\d+)(?:[-_].*)?\.(?:whl|tar\.gz)$",
+            file.name,
+            re.IGNORECASE,
+        )
         if match:
             versions.add(match.group(1))
 
     if not versions:
         raise PublishError(
-            f"No built pysnmp artifacts found in '{dist_dir}'. "
+            f"No built {project_name} artifacts found in '{dist_dir}'. "
             "Build the package first so the release version can be inferred."
         )
 
@@ -133,7 +153,7 @@ def get_dist_version(dist_dir: Path) -> str:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Publish Python packages for pysnmp."
+        description="Publish the Python package of this repository."
     )
     parser.add_argument(
         "--version",
@@ -154,7 +174,7 @@ def main():
     if args.version:
         release_version = normalize_version(args.version)
     else:
-        release_version = get_dist_version(REPO_ROOT / "dist")
+        release_version = get_dist_version(REPO_ROOT / "dist", read_project_name(PYPROJECT_PATH))
 
     tag = f"{TAG_PREFIX}{release_version}"
 
